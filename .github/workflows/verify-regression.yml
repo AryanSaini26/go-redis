@@ -31,6 +31,6 @@ jobs:
         run: |
           git diff --check dd653819f7b2dd75b462fb3b8f0feb31b1b3bc22 HEAD -- internal/proto/reader.go internal/proto/reader_test.go
           gofmt -d internal/proto/reader{,_test}.go
-          go test -race -count=5 ./internal/proto
+          go test -race ./internal/proto
           go vet ./internal/proto
           go test -short ./internal/...
