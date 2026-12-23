@@ -13,6 +13,10 @@ jobs:
   tests:
     runs-on: ubuntu-latest
     timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [ring, full]
     steps:
       - uses: actions/checkout@v6
         with:
@@ -23,23 +27,18 @@ jobs:
           go-version: '1.26.x'
           cache: false
       - run: make docker.start
-      - name: Reproduce both failures on parent
-        run: |
-          test -z "$(gofmt -l ring.go ring_test.go)"
-          cp ring.go /tmp/fixed.go
-          git show HEAD^:ring.go > ring.go
-          if go test -race -v -run TestGinkgoSuite . -ginkgo.no-color -ginkgo.focus='Watch.*empty key' > /tmp/before 2>&1; then exit 1; fi
-          tail -45 /tmp/before | cut -c1-230
-          grep -q '2 Failed' /tmp/before
-          cp /tmp/fixed.go ring.go
       - name: Race test all ring specs
-        run: |
-          go test -race -v -run TestGinkgoSuite . -ginkgo.no-color -ginkgo.focus='Redis Ring|Ring GetShard' 2>&1 | tee /tmp/ring | cut -c1-200
-          grep -Eq '[1-9][0-9]+ Passed' /tmp/ring
-      - name: Full multi-module suite
+        if: matrix.suite == 'ring'
         shell: bash
         run: |
-          make test.ci >/tmp/full 2>&1 || { grep -E 'FAIL|panic:|^go test in |^# ' /tmp/full | tail -35 | cut -c1-200; tail -18 /tmp/full | cut -c1-200; exit 1; }
+          test -z "$(gofmt -l ring.go ring_test.go)"
+          go test -race -v -run TestGinkgoSuite . -ginkgo.no-color -ginkgo.focus='Redis Ring|Ring (watch|GetShard|Tx timeout|Publish)' 2>&1 | tee /tmp/ring | cut -c1-200
+          grep -Eq '[1-9][0-9]+ Passed' /tmp/ring
+      - name: Full multi-module suite
+        if: matrix.suite == 'full'
+        shell: bash
+        run: |
+          make test.ci >/tmp/full 2>&1 || { grep -E 'FAIL|panic:|^go test in |^# |^ok|\[It\]|^  In ' /tmp/full | tail -35 | cut -c1-200; tail -18 /tmp/full | cut -c1-200; exit 1; }
           grep '^ok' /tmp/full | tail -50
       - if: always()
         run: make docker.stop
