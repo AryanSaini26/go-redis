@@ -1,0 +1,45 @@
+name: Regression verification
+on:
+  push:
+    branches: [verify-fix-ring-watch-empty-key]
+permissions:
+  contents: read
+env:
+  REDIS_VERSION: '8.12'
+  RE_CLUSTER: 'false'
+  RCE_DOCKER: 'true'
+  CLIENT_LIBS_TEST_IMAGE: redislabs/client-libs-test:8.12.0
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 4
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.x'
+          cache: false
+      - run: make docker.start
+      - name: Reproduce both failures on parent
+        run: |
+          test -z "$(gofmt -l ring.go ring_test.go)"
+          cp ring.go /tmp/fixed.go
+          git show HEAD^:ring.go > ring.go
+          if go test -race -v -run TestGinkgoSuite . -ginkgo.no-color -ginkgo.focus='Watch.*empty key' > /tmp/before 2>&1; then exit 1; fi
+          tail -45 /tmp/before | cut -c1-230
+          grep -q '2 Failed' /tmp/before
+          cp /tmp/fixed.go ring.go
+      - name: Race test all ring specs
+        run: |
+          go test -race -v -run TestGinkgoSuite . -ginkgo.no-color -ginkgo.focus='Redis Ring|Ring GetShard' 2>&1 | tee /tmp/ring | cut -c1-200
+          grep -Eq '[1-9][0-9]+ Passed' /tmp/ring
+      - name: Full multi-module suite
+        shell: bash
+        run: |
+          make test.ci >/tmp/full 2>&1 || { grep -E 'FAIL|panic:|^go test in |^# ' /tmp/full | tail -35 | cut -c1-200; tail -18 /tmp/full | cut -c1-200; exit 1; }
+          grep '^ok' /tmp/full | tail -50
+      - if: always()
+        run: make docker.stop
